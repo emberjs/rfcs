@@ -686,8 +686,9 @@ RFCs are the authoritative source for their own details.
    render flush is synchronous to scheduling its render and revalidation
    through this interface. This carries the bulk of the compatibility risk,
    since apps may be accidentally reliant on "sync complete" timing, so it
-   ships behind an app-wide optional feature, following the
-   `default-async-observers` precedent (RFC #0494). During the transition,
+   ships behind the build-time flag `import.meta.env.EMBER_USE_NEW_SCHEDULER`
+   (see [Shipping as a build-time flag](#shipping-as-a-build-time-flag)),
+   not behind a runtime optional feature. During the transition,
    any not-yet-removed runloop APIs delegate into the interface:
    `run`/`join`/`bind` simply execute their callback, `next` and the named
    queues map onto the corresponding phases, and `schedule('actions', doWork)`
@@ -697,6 +698,69 @@ RFCs are the authoritative source for their own details.
 
 In parallel (not RFC-gated), ember-concurrency should remove its usage of
 the runloop and RSVP, and add a test waiter to its tasks.
+
+### Shipping as a build-time flag
+
+The scheduler that drives Ember's own rendering can ship as a build-time
+feature flag, with the convention of
+[RFC #1247](https://github.com/emberjs/rfcs/blob/main/text/1247-build-time-feature-flags.md):
+
+```js
+// vite.config.mjs
+export default defineConfig({
+  define: {
+    'import.meta.env.EMBER_USE_NEW_SCHEDULER': 'true',
+  },
+});
+```
+
+With the flag set:
+
+- Ember renders through the default strategy of `@ember/scheduler`.
+  A changed tag schedules a render on the scheduler, not on a run loop.
+- `ember-source` does not include backburner or RSVP.
+  The bundler removes them, together with the code that uses them.
+- `@ember/runloop` stays as a small compatibility layer with the same public
+  types. `run`, `join`, and `bind` call their function. `schedule`,
+  `scheduleOnce`, and `once` queue a microtask. `next`, `later`, `debounce`,
+  and `throttle` use native timers.
+- The router, the route managers, and `PromiseProxyMixin` use native promises.
+
+Without the flag, nothing changes.
+While the code is in development, the flag is
+`import.meta.env.UNSTABLE_EMBER_USE_NEW_SCHEDULER`, as RFC #1247 describes
+for unstable features.
+
+Why a build-time flag, and not a runtime optional feature:
+
+- With the new scheduler, backburner and RSVP have no value. Nothing in
+  Ember schedules through them. A runtime switch must ship both code paths,
+  so every app would download two schedulers and a promise library that it
+  does not use.
+- Backburner's timing guarantees cannot hold beside the new scheduler.
+  Backburner runs the `actions`, `render`, `afterRender`, and `destroy`
+  queues in that order inside one synchronous flush, and `run()` returns
+  after the DOM is updated. The new scheduler renders at most once per
+  tick, on a later microtask or frame, and every native `await` leaves any
+  flush. A backburner that runs beside the scheduler gives neither model
+  its guarantees, so the flag removes it.
+- Backburner is private. Only `@ember/runloop` is public, and the
+  compatibility layer keeps its API and types. Code that imports
+  `_backburner` uses private API. For example, `@ember/test-helpers` and
+  `ember-qunit` import it today, and they need a change before the flag is
+  adoptable. That change is the test story of step 3.
+- RSVP is old, and [RFC #1220](https://github.com/emberjs/rfcs/pull/1220)
+  deprecates it. With the flag set, an app that still imports `rsvp` gets
+  it from its own dependencies, not from `ember-source`.
+- The flag follows RFC #1247: it is off by default, and the major that makes
+  the new scheduler the default removes the flag and the old code.
+
+[emberjs/ember.js#21655](https://github.com/emberjs/ember.js/pull/21655) is
+the code that this flag turns on, without the flag yet. On the
+[rere-benchmark](https://github.com/NullVoxPopuli/rere-benchmark) Ember
+apps it is about 54% faster than `main` (geometric mean of the steady
+benches). The async benches are 69% to 95% faster, and the short
+synchronous benches are 11% to 23% slower.
 
 ## How we teach this
 
@@ -779,9 +843,8 @@ mean "all scheduled work has finished."
   RFC #1219 and RFC #1220.
 - Timing changes show up as behavioral bugs, not build warnings. Apps that
   depend on synchronous flush semantics only find out at runtime, which is
-  why rendering through the scheduler will ship behind an app-wide optional
-  feature, at the cost of two timing modes coexisting during the
-  transition.
+  why rendering through the scheduler will ship behind a build-time flag,
+  at the cost of two timing modes coexisting during the transition.
 - Test integration is the critical path. Until test waiters can observe the
   scheduler, `settled()` cannot, and the async-rendering feature is not
   practically adoptable.
