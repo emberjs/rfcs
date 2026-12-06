@@ -672,6 +672,13 @@ await idle();
 None of the following is proposed for acceptance by this RFC; the linked
 RFCs are the authoritative source for their own details.
 
+One preparation step needs no RFC, because it changes no public API:
+Ember's own code schedules through one internal scheduler, and backburner
+becomes an implementation detail of the *classic scheduler*
+([emberjs/ember.js#21845](https://github.com/emberjs/ember.js/pull/21845)).
+After that step, the swap in step 3 changes one internal module, not every
+place in the framework that schedules work.
+
 1. **Deprecate RSVP** — [RFC #1220](https://github.com/emberjs/rfcs/pull/1220).
    Native `Promise` replaces the `rsvp` module bundled with `ember-source`,
    and Ember stops configuring RSVP's flush through backburner.
@@ -727,6 +734,16 @@ With the flag set:
 - The router, the route managers, and `PromiseProxyMixin` use native promises.
 
 Without the flag, nothing changes.
+
+The flag changes one internal module. Ember's own code (the renderer, the
+router, `Application`, RSVP's configuration, and the destroyables) schedules
+through one internal scheduler, and only the classic scheduler imports
+backburner. That internal interface keeps the names and the meaning of the
+run loop: `join`, `run`, named queues, and the `begin` and `end` events.
+These are classic-only. With the flag set, Ember does not emulate them:
+there is no queue order, and `run` does not flush before it returns. So
+both modes share all framework code except that module, and no call site in
+Ember checks the flag.
 While the code is in development, the flag is
 `import.meta.env.UNSTABLE_EMBER_USE_NEW_SCHEDULER`, as RFC #1247 describes
 for unstable features.
@@ -835,6 +852,28 @@ deprecation guides for RFCs #1219 and #1220 teach by translation:
 Test-writers keep their existing mental model: `await settled()` continues to
 mean "all scheduled work has finished."
 
+### Two modes during the transition
+
+While the build-time flag exists, an app runs on one of two schedulers:
+the classic scheduler (the default, which is the run loop of today) or the
+new scheduler (the flag). Teach the guarantees of the run loop as
+properties of the classic scheduler, not of Ember:
+
+- the queues flush in order: `actions`, `render`, `afterRender`, `destroy`
+- `run()` returns after the DOM is updated
+- backburner's `begin` and `end` events
+
+Code that depends on one of these works only on the classic scheduler. The
+new scheduler does not emulate them. To migrate, remove the dependency:
+`await renderSettled()` or `await settled()` instead of relying on `run()`
+to flush, and `await render()` or `await layout()` instead of a queue
+position.
+
+Ember itself already follows this rule: its internals run on both
+schedulers through one internal seam. An addon is ready for the flag when
+it follows the same rule and its tests pass in both modes, for example with
+a second CI job that sets the flag.
+
 ## Drawbacks
 
 - `@ember/runloop` and RSVP appear in nearly every mature app and many
@@ -844,7 +883,9 @@ mean "all scheduled work has finished."
 - Timing changes show up as behavioral bugs, not build warnings. Apps that
   depend on synchronous flush semantics only find out at runtime, which is
   why rendering through the scheduler will ship behind a build-time flag,
-  at the cost of two timing modes coexisting during the transition.
+  at the cost of two timing modes coexisting during the transition. Inside
+  Ember the two modes share all code except one internal module, so the
+  cost falls on apps and addons that depend on classic-only timing.
 - Test integration is the critical path. Until test waiters can observe the
   scheduler, `settled()` cannot, and the async-rendering feature is not
   practically adoptable.
