@@ -113,8 +113,15 @@ due to Ember's current zealous flushing it is taking place post-render.
 Only the brand-new, purely additive API is proposed for acceptance here:
 the `Strategy` interface, the phase functions and `registerStrategy` in
 `@ember/scheduler`, and the default strategy in `@ember/scheduler/strategy`
-(implemented in [emberjs/ember.js#21493](https://github.com/emberjs/ember.js/pull/21493)).
+(implemented in [emberjs/ember.js#21552](https://github.com/emberjs/ember.js/pull/21552)).
 This surface is opt-in and changes no existing behavior.
+
+Ember's own code can also move onto this interface behind the unstable
+build-time flag `import.meta.env?.UNSTABLE_EMBER_USE_NEW_SCHEDULER`
+([RFC #1247](https://github.com/emberjs/rfcs/blob/main/text/1247-build-time-feature-flags.md),
+[emberjs/ember.js#21845](https://github.com/emberjs/ember.js/pull/21845)).
+An unstable flag needs no RFC, and apps that do not set it see no change.
+Making the flag stable is step 3 of the [Migration Roadmap](#migration-roadmap).
 
 Everything else is proposed in its own RFC: deprecating `@ember/runloop`
 ([RFC #1219](https://github.com/emberjs/rfcs/pull/1219)), deprecating RSVP
@@ -207,7 +214,7 @@ of where the work was scheduled.
 For instance, take the strategy sketched below, a slightly simplified
 version of the proposed default strategy discussed later. (The full
 implementation, including `next()`, `idle()`, and non-browser fallbacks, is
-in [emberjs/ember.js#21493](https://github.com/emberjs/ember.js/pull/21493).)
+in [emberjs/ember.js#21552](https://github.com/emberjs/ember.js/pull/21552).)
 It handles `render`, `layout` and `composite` by registering ordered
 `requestAnimationFrame` callbacks whose resolution flushes each phase's
 awaiting work, allowing recursive calls to `render` and just-in-time calls
@@ -672,12 +679,11 @@ await idle();
 None of the following is proposed for acceptance by this RFC; the linked
 RFCs are the authoritative source for their own details.
 
-One preparation step needs no RFC, because it changes no public API:
-Ember's own code schedules through one internal scheduler, and backburner
-becomes an implementation detail of the *classic scheduler*
+One preparation step needs no RFC: Ember's own code moves onto this
+interface behind the unstable flag `UNSTABLE_EMBER_USE_NEW_SCHEDULER`
 ([emberjs/ember.js#21845](https://github.com/emberjs/ember.js/pull/21845)).
-After that step, the swap in step 3 changes one internal module, not every
-place in the framework that schedules work.
+Each place where Ember schedules work reads the flag and does what the
+transition table in step 3 says. Without the flag nothing changes.
 
 1. **Deprecate RSVP** — [RFC #1220](https://github.com/emberjs/rfcs/pull/1220).
    Native `Promise` replaces the `rsvp` module bundled with `ember-source`,
@@ -687,7 +693,7 @@ place in the framework that schedules work.
    destroyables, and test waiters, `later`/`debounce`/`throttle` included.
    See [Alternatives](#alternatives) for how #1219 relates to this
    proposal.
-3. **An async-rendering RFC** for a `use-async-scheduler` optional feature —
+3. **An async-rendering RFC** that makes the flag stable as `EMBER_USE_NEW_SCHEDULER` —
    the point at which the registered strategy actually controls Ember's own
    render timing. Ember's glimmer integration shifts from assuming its
    render flush is synchronous to scheduling its render and revalidation
@@ -735,15 +741,12 @@ With the flag set:
 
 Without the flag, nothing changes.
 
-The flag changes one internal module. Ember's own code (the renderer, the
-router, `Application`, RSVP's configuration, and the destroyables) schedules
-through one internal scheduler, and only the classic scheduler imports
-backburner. That internal interface keeps the names and the meaning of the
-run loop: `join`, `run`, named queues, and the `begin` and `end` events.
-These are classic-only. With the flag set, Ember does not emulate them:
-there is no queue order, and `run` does not flush before it returns. So
-both modes share all framework code except that module, and no call site in
-Ember checks the flag.
+Each place in Ember that schedules work reads the flag inline, as RFC #1247
+requires, and has two branches: today's backburner code, and the code of the
+transition table in step 3. The build removes the branch that is not used.
+The guarantees of the run loop (queue order, and a flush before `run`
+returns) are classic-only. The flag branch does not emulate them.
+
 While the code is in development, the flag is
 `import.meta.env.UNSTABLE_EMBER_USE_NEW_SCHEDULER`, as RFC #1247 describes
 for unstable features.
@@ -772,8 +775,11 @@ Why a build-time flag, and not a runtime optional feature:
 - The flag follows RFC #1247: it is off by default, and the major that makes
   the new scheduler the default removes the flag and the old code.
 
+[emberjs/ember.js#21845](https://github.com/emberjs/ember.js/pull/21845)
+adds the unstable flag.
 [emberjs/ember.js#21655](https://github.com/emberjs/ember.js/pull/21655) is
-the code that this flag turns on, without the flag yet. On the
+the end state with no flag: it also replaces `@ember/runloop` with the
+compatibility layer and removes backburner and RSVP. On the
 [rere-benchmark](https://github.com/NullVoxPopuli/rere-benchmark) Ember
 apps it is about 54% faster than `main` (geometric mean of the steady
 benches). The async benches are 69% to 95% faster, and the short
@@ -829,7 +835,7 @@ That section is eventually replaced by a much shorter advanced guide,
 "Scheduling work around rendering", built around the frame diagram and
 phase table from this RFC. Nothing about the scheduler needs to appear in
 the introductory guides. All new API ships with full API documentation
-([emberjs/ember.js#21493](https://github.com/emberjs/ember.js/pull/21493)),
+([emberjs/ember.js#21552](https://github.com/emberjs/ember.js/pull/21552)),
 and the development-mode assertions cover misuse at the point it happens:
 scheduling with no registered strategy, and the phase-rule violations in
 the table above.
@@ -869,8 +875,8 @@ new scheduler does not emulate them. To migrate, remove the dependency:
 to flush, and `await render()` or `await layout()` instead of a queue
 position.
 
-Ember itself already follows this rule: its internals run on both
-schedulers through one internal seam. An addon is ready for the flag when
+Ember's own code follows the same rule behind the flag. An addon is ready
+for the flag when
 it follows the same rule and its tests pass in both modes, for example with
 a second CI job that sets the flag.
 
@@ -884,8 +890,8 @@ a second CI job that sets the flag.
   depend on synchronous flush semantics only find out at runtime, which is
   why rendering through the scheduler will ship behind a build-time flag,
   at the cost of two timing modes coexisting during the transition. Inside
-  Ember the two modes share all code except one internal module, so the
-  cost falls on apps and addons that depend on classic-only timing.
+  Ember, each place that schedules work has both branches until the major
+  that removes the flag.
 - Test integration is the critical path. Until test waiters can observe the
   scheduler, `settled()` cannot, and the async-rendering feature is not
   practically adoptable.
