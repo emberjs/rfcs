@@ -1,17 +1,18 @@
 ---
-stage: accepted
-start-date: 2019-06-14T00:00:00.000Z # In format YYYY-MM-DDT00:00:00.000Z
-release-date: # In format YYYY-MM-DDT00:00:00.000Z
-release-versions: 
+stage: ready-for-release
+start-date: 2019-06-14T00:00:00.000Z
+release-date:
+release-versions:
 teams:
   - data
   - framework
   - learning
   - typescript
 prs:
-  accepted: https://github.com/emberjs/rfcs/pull/502
+  accepted: 'https://github.com/emberjs/rfcs/pull/502'
+  ready-for-release: 'https://github.com/emberjs/rfcs/pull/1268'
 project-link:
-suite: 
+suite:
 ---
 
 # Explicit Service Injection
