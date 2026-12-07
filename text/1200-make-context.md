@@ -99,7 +99,7 @@ export interface Context<T> {
 }
 ```
 
-`createContext` takes **no arguments**. It does not take a default value. The optional type parameter declares the shape of the value; the value itself is supplied at render time via `<Provide @value={{...}}>`.
+`createContext` does not require arguments. The optional type parameter declares the shape of the value; the value itself is supplied at render time via `<Provide @value={{...}}>`. A default value may be provided, but otherwise a `Provide` component must exist in the render hierarchy for accessing the value to not error. 
 
 ### Usage
 
