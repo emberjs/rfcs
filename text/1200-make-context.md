@@ -225,7 +225,6 @@ None of the following is proposed here:
 - no `@provide` / `@consume` decorators and no string-keyed contexts (sketched in [RFC #975][rfc-975])
 - no changes to component manager APIs (the approach in [RFC #1155][rfc-1155])
 - no changes to `getOwner` or any owner-related API (see the appendix for why this is worth mentioning)
-- no default values for contexts
 - no test-support module
 
 If any of these turn out to be wanted later, they can be their own (small) RFCs on top of this one.
