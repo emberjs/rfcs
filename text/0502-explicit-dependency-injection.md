@@ -10,6 +10,7 @@ teams:
   - typescript
 prs:
   accepted: 'https://github.com/emberjs/rfcs/pull/502'
+  ready-for-release: 'https://github.com/emberjs/rfcs/pull/1268'
 project-link:
 suite:
 ---
