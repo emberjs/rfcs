@@ -68,7 +68,9 @@ import { createContext, type Context } from '@ember/helper';
 // "anything invokable as a component") -- the implementation returns an
 // internal component class that satisfies this signature.
 
-export function createContext<T>(): Context<T>;
+// if a defaultValue is not passed, the accessing of the context's value
+// will throw without a Provider
+export function createContext<T>(defaultValue?: T): Context<T>;
 
 export interface Context<T> {
   /**
