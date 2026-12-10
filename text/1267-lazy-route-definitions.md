@@ -31,14 +31,16 @@ suite: Leave as is
 
 ## Summary
 
-This RFC adds a `lazy` option to `this.route` and `this.mount` in the router map: a function, usually an `import()`, that loads a route subtree or a mounted engine the first time a transition needs it. The router map itself stays eager, so URLs resolve before any code loads. While code downloads, the router exposes a pending state, and classic routes enter their `loading` substates. Rendering a link never triggers a load, and `RouterService#preload` lets an app start one early.
+This RFC adds a `lazy` option to `this.route` and `this.mount` in the router map: a function, usually an `import()`, that loads a route subtree or a mounted engine the first time a transition needs it. The router map itself stays eager, so URLs resolve before any code loads. A mount can take its engine's route map as a value, through `routes`. While code downloads, the router exposes a pending state, and classic routes enter their `loading` substates. Rendering a link never triggers a load, and `RouterService#preload` lets an app start one early.
 
 ```js
+import blogRoutes from 'blog/routes';
+
 Router.map(function () {
   this.route('admin', { lazy: () => import('./admin-modules.js') }, function () {
     this.route('users');
   });
-  this.mount('blog', { lazy: () => import('blog') });
+  this.mount('blog', { routes: blogRoutes, lazy: () => import('blog') });
 });
 ```
 
@@ -52,7 +54,7 @@ Under Embroider, route splitting and lazy engines work through `@embroider/route
 - **`_getQPMeta`:** overridden because building query params for a `<LinkTo>` looks up the target route, which would download it just to render the link. Ember's own doc comment says `_getQPMeta` "will be overridden to allow support for lazy routes".
 - **`_engineInfoByRoute`:** read to map a mount point back to its engine.
 
-It finds the code to load through globals that the build writes, `globalThis._embroiderRouteBundles_` and `_embroiderEngineBundles_`. Engines declare themselves lazy in their `package.json`. So whether something loads lazily is decided by build metadata, not by the application. Anything else that wants to load an engine, such as test helpers or a prefetch, has to read the same globals.
+It finds the code to load through globals that the build writes, `globalThis._embroiderRouteBundles_` and `_embroiderEngineBundles_`. Engines declare themselves lazy in their `package.json`. So whether something loads lazily is decided by build metadata, not by the application. Anything else that wants to load an engine, such as test helpers or a prefetch, has to read the same globals. The host finds each engine's route map through a module naming convention, so the mount site names neither the engine's code nor its routes.
 
 Nothing tells the user that code is downloading. Ember schedules the `loading` event when a route starts entering. With the Route Manager API ([RFC 1169](https://github.com/emberjs/rfcs/pull/1169)) in Ember 7.5, that happens in the classic route manager's `willEnter`. A route whose code hasn't arrived has no manager yet, so no event fires. When a user clicks a link into a lazy engine, the page doesn't change until the download finishes.
 
@@ -96,6 +98,8 @@ interface MountOptions {
   path?: string;
   as?: string;
   resetNamespace?: boolean;
+  /** The engine's route map. Without it, the router looks up `route-map:<name>` as it does today. */
+  routes?: (this: DSL) => void;
   lazy?: () => Promise<{ default: typeof Engine }>;
 }
 
@@ -171,9 +175,14 @@ Any resolver that implements `addModules` supports lazy route subtrees:
 
 An engine's loader resolves to `{ default: EngineClass }`. The router registers it as `engine:<name>` on the root owner, which is where it already looks engines up when it instantiates a mount; registering also clears any cached miss. The engine's own `modules` carry its routes, components and services.
 
-The host still needs the engine's route map up front, so that URLs into the engine resolve before its code loads. As with eager engines today, the host lists the route map in its `modules` under `./route-maps/<name>`. Only the engine itself is lazy.
+The host still needs the engine's route map up front, so that URLs into the engine resolve before its code loads. The `routes` option passes it as a value, usually a static import of the engine's route map module, as in the summary. Only the engine itself is lazy.
 
-Route maps of nested engines resolve from the root owner too, when the router map is built. So an engine mounted inside a lazy engine declares its own `lazy` in the outer engine's route map. The host lists the inner engine's route map, but not its loader, and both chunks can download at once.
+- **The route map lands in the host's main chunk,** along with everything its module imports. An engine's route map module should import nothing from the engine's own code, only the route maps or mount options of engines it mounts. A static import of the engine's entry module anywhere in the host undoes the split.
+- **Nested engines.** An engine mounted inside a lazy engine is declared in the outer engine's route map, with its own `routes` and `lazy`. The outer route map imports the inner one, so the host doesn't list nested route maps, and both chunks can download at once.
+- **Without `routes`,** the router looks the route map up as it does for eager engines today: the host lists it in its `modules` under `./route-maps/<name>`, and nested route maps resolve from the root owner, so the host lists those too. A mount with neither gets only its `application` route, as today.
+- **Eager mounts** can pass `routes` too. It doesn't depend on `lazy`.
+
+The options are plain values, so an engine package can export them. With `export default { routes, lazy: () => import('./engine.js') }` in a `mount.js` module, the host writes `this.mount('blog', blog)`, or spreads it to add `path` or `as`. The name stays an argument: the router registers the loaded class as `engine:<name>`, and unless `as` is given, the name is also the route namespace and the default path.
 
 The bundler sees the `import()` and splits the chunk itself. For routed engines, this replaces the build-written bundle globals and the `lazy-engine` package metadata. Routeless engines rendered with `{{mount}}` aren't covered (see Unresolved questions).
 
@@ -219,7 +228,7 @@ When to preload is up to the application: on idle, when a `<LinkTo>` is hovered 
 ### Ecosystem implications
 
 - **Ember Engines:**
-  - `this.mount(name, { lazy })` replaces lazy-engine build metadata for routed engines.
+  - `this.mount(name, { routes, lazy })` replaces lazy-engine build metadata for routed engines, and `routes` makes the route map naming convention optional.
   - Test helpers can call `preload` or the loader instead of reading build output.
   - Classic-build lazy engines (ember-engines with ember-asset-loader) are unaffected.
 - **Embroider:**
@@ -234,7 +243,7 @@ When to preload is up to the application: on idle, when a `<LinkTo>` is hovered 
 - **Ember Inspector:** the route tree can show which routes are lazy and whether they've loaded.
 - **Lint rules:** none needed.
 - **Blueprints:** none needed. A route generator could offer `--lazy` later.
-- **IDE support and TypeScript:** the `lazy` options are typed, so TypeScript checks what a loader resolves to. `RouteInfo`, `RouterService` and `RouteLoadError` gain the members above.
+- **IDE support and TypeScript:** the `lazy` and `routes` options are typed, so TypeScript checks what a loader resolves to. `RouteInfo`, `RouterService` and `RouteLoadError` gain the members above.
 
 ## How we teach this
 
@@ -248,18 +257,18 @@ It belongs in an advanced section of the routing guides, next to loading and err
 - handling `RouteLoadError`, including reloading after a deploy;
 - preloading.
 
-The engines documentation shows `this.mount(name, { lazy })` in place of build configuration. API documentation covers:
+The engines documentation shows `this.mount(name, { routes, lazy })` in place of build configuration. API documentation covers:
 
-- the `lazy` option on `route` and `mount`;
+- the `lazy` option on `route` and `mount`, and `routes` on `mount`;
 - `RouteInfo#isLoaded`, `RouterService#isLoadingRoutes` and `RouterService#preload`;
 - `RouteLoadError`;
 - the optional `addModules` on the resolver contract.
 
-Applications on `@embroider/router` keep working. To migrate, an application declares its loaders in the router map, then drops the router subclass once its Ember version ships this.
+Applications on `@embroider/router` keep working. To migrate, an application declares its loaders in the router map, along with `routes` for its engines, then drops the router subclass once its Ember version ships this.
 
 ## Drawbacks
 
-- **More router API:** a DSL option, two properties, a method and an error class, in an area that RFC 1169 and its amendment are still settling.
+- **More router API:** two DSL options, two properties, a method and an error class, in an area that RFC 1169 and its amendment are still settling.
 - **Loaders and module maps are written by hand.** Embroider's `splitAtRoutes` is one line of build configuration. Here each split needs a loader and a module map. `import.meta.glob` keeps the map short, but it can drift from the route map, and a file that's also in the main `modules` silently undoes the split.
 - **Classic routes still wait.** A lazy classic route's model hook can't start until its code arrives. The design guarantees the download starts with the transition, but it doesn't remove that wait.
 - **Link URLs can change once a route loads.** Until then, links into it ignore its query param defaults and sticky values. With FastBoot, a server render that loaded the route can emit a different `href` from the one the client renders before loading.
@@ -285,6 +294,13 @@ Declaring loaders on the route map avoids all three, and it's what other routers
 
 **Discovering routes during navigation** (React Router's `patchRoutesOnNavigation`). Not needed: an eager route map is small, and it keeps `recognize` and links working before any code loads.
 
+**A loader as the only argument,** as in `this.mount('blog', () => import('blog'))`.
+
+- If the router took the route map from the loaded engine, it couldn't build or recognize URLs into the engine until the loader resolves. That's route discovery during navigation again.
+- If the route map still comes from the resolver, the function is shorthand for `{ lazy }`. But a function as the second argument to `this.route` is its DSL callback, so it would mean different things on `route` and `mount`.
+
+An engine package that exports its mount options gets almost the same call site, `this.mount('blog', blog)`.
+
 **Prior art:**
 
 - **Vue Router:** lazy route components, `component: () => import(...)`.
@@ -306,6 +322,7 @@ All of them declare the loader on the route and keep URL matching independent of
 - **Delay:** should the pending state support a delay, like TanStack Router's `pendingMs`? If so, it should apply to slow model hooks as well.
 - **`settled()`:** should it wait for `preload()`? ember-source has no test-waiter dependency, and a preload isn't a transition.
 - **Routeless engines:** should `{{mount}}` accept a lazy engine, and how should it render while the engine loads?
+- **Eager engines by value:** should `this.mount` also take an eager engine's class, so that no mount needs `engine:<name>` in the resolver's `modules`?
 - **First load:** should builds emit a manifest from route to chunk, so a page that boots straight into a lazy route can `modulepreload` it instead of loading the application first? That's tooling, but this API should make it possible.
 - **Template-tag routes:** the loaded module map is the resolver's shape. Should a loader eventually be able to return route definitions directly?
 - **HMR:** replacing a lazy route's modules after it has loaded isn't covered.
