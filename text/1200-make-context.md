@@ -1,15 +1,16 @@
 ---
-stage: accepted
+stage: ready-for-release
 start-date: 2026-06-10T00:00:00.000Z
-release-date: # In format YYYY-MM-DDT00:00:00.000Z
+release-date:
 release-versions:
-teams: # delete teams that aren't relevant
+teams:
   - framework
   - learning
 prs:
-  accepted: https://github.com/emberjs/rfcs/pull/1200 
+  accepted: 'https://github.com/emberjs/rfcs/pull/1200'
+  ready-for-release: 'https://github.com/emberjs/rfcs/pull/1271'
 project-link:
-suite: 
+suite:
 ---
 
 <!--- 
