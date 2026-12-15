@@ -8,6 +8,7 @@ teams:
   - learning
 prs:
   accepted: 'https://github.com/emberjs/rfcs/pull/1200'
+  ready-for-release: 'https://github.com/emberjs/rfcs/pull/1271'
 project-link:
 suite:
 ---
